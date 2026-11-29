@@ -3,9 +3,16 @@
   <title>铃酱の小站</title>
   <link href="https://lingcat521.github.io/atom.xml" rel="self"/>
   <link href="https://lingcat521.github.io/"/>
-  <updated>2026-11-24T15:08:39.271Z</updated>
+  <updated>2026-11-29T07:27:09.205Z</updated>
   <id>https://lingcat521.github.io/</id>
   <author><name>铃酱</name></author>
+  <entry>
+    <title>花璃 v2.19.6 更新公告</title>
+    <link href="https://lingcat521.github.io/posts/" + encodeURIComponent(p.slug) + "/"/>
+    <id>https://lingcat521.github.io/posts/flowerie-bot-2.19.6/</id>
+    <updated>2026-11-29T12:00:00+08:00</updated>
+    <summary>6 处逻辑 bug 修复：Bootstrap Lock 死锁 / SEND_VIA_WS 静默失效 / _ctx 并发串群 / 开关错配 / vision 路径 / 生命周期改造</summary>
+  </entry>
   <entry>
     <title>花璃 v2.19.5 更新公告</title>
     <link href="https://lingcat521.github.io/posts/" + encodeURIComponent(p.slug) + "/"/>
