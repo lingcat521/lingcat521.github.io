@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto" data-post-slug="flowerie-bot-2.19.7">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>花璃 v2.19.7 更新公告 · 铃酱の小站</title>
+<meta name="description" content="测试提速一倍（真凶是 rust 每次全量编译）+ 拆分 _run_action 312→136 行">
+<meta property="og:title" content="花璃 v2.19.7 更新公告 · 铃酱の小站">
+<meta property="og:description" content="测试提速一倍（真凶是 rust 每次全量编译）+ 拆分 _run_action 312→136 行">
+<meta property="og:type" content="article">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css?v=1f8ac709">
+<link rel="alternate" type="application/atom+xml" title="铃酱の小站" href="/atom.xml">
+<script>(function(){try{var t=localStorage.getItem("theme")||"auto";document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<div id="progress"></div>
+<header class="site-header"><div class="wrap header-inner">
+<a class="brand" href="/"><span class="brand-mark">❀</span> 铃酱の小站</a>
+<nav class="nav"><a href="/">首页</a><a href="/archive/">归档</a><a href="/tags/">标签</a><a href="/about/">关于</a>
+<a href="https://github.com/lingcat521" target="_blank" rel="noopener">GitHub</a></nav>
+<button id="theme-toggle" class="icon-btn" type="button" aria-label="切换主题" title="切换主题">🌗</button>
+</div></header>
+<main class="wrap fade-in">
+<article class="post">
+<header>
+
+<h1>花璃 v2.19.7 更新公告</h1>
+<div class="meta"><span>2026-12-02</span><span>·</span><span>约 5 分钟读完</span>
+<span>·</span><span>1613 字</span>
+<a class="tag" href="/tags/?tag=bot">#bot</a>
+</div>
+<div class="post-extras" id="post-extras"></div>
+</header>
+<div class="toc" id="toc"><strong>目录</strong></div>
+<div class="content">
+<h2 id="花璃-v2-19-7-更新公告">🌸 花璃 v2.19.7 更新公告</h2>
+<p>承接 v2.19.6——这轮两件事：<strong>测试提速一倍</strong>、<strong>拆掉一个 312 行的函数</strong>。</p>
+<p>第一件事有个意外：真凶不是我以为的那个。</p>
+<hr>
+<h2 id="一-先说结论-10-分钟-4-分-49-秒">⏱️ 一、先说结论：10 分钟 → 4 分 49 秒</h2>
+<pre><code>改动前（串行分批）    约 10 分钟
+改动后 -n 4           4 分 49 秒（2697 passed）
+改动后 -n 2           6 分 53 秒（2699 passed，零失败）</code></pre>
+<p>你说的目标是「10 分钟变 2 分钟」。<strong>没做到 2 分钟</strong>，做到了 2 倍。</p>
+<p>瓶颈在哪下面讲。</p>
+<hr>
+<h2 id="二-真凶不是-pytest">🔍 二、真凶不是 pytest</h2>
+<p>我一开始以为是没并行，装了 <code>pytest-xdist</code>。</p>
+<p>但先测了一批 40 个文件：</p>
+<pre><code>串行      32 秒
+-n 4      27 秒     ← 只快了 15%
+-n 2      85 秒     ← 反而更慢</code></pre>
+<p><strong>并行收益这么差，说明瓶颈不在 CPU 争抢。</strong></p>
+<p>于是跑 <code>--durations</code> 看最慢的用例：</p>
+<pre><code>17.16s  test_plugin_event_inbound_is_acked[rust]
+16.15s  test_storage_roundtrip_matches_vector[rust]
+15.92s  test_plugin_cancel_is_acknowledged[rust]
+15.71s  test_non_matching_event_yields_no_action[rust]
+...</code></pre>
+<p><strong>全部是 <code>[rust]</code>，每个 15 秒左右。</strong></p>
+<hr>
+<h2 id="三-每个-rust-用例都在重新编译">🦀 三、每个 rust 用例都在重新编译</h2>
+<p>看示例插件的入口脚本：</p>
+<pre><code>BUILD_DIR="${FLOWERIE_RUST_BUILD_DIR:-$(mktemp -d)}"
+cp ... "$BUILD_DIR/flowerie/mod.rs"
+rustc --edition 2021 -O -o "$BUILD_DIR/plugin" "$BUILD_DIR/main.rs"
+exec "$BUILD_DIR/plugin"</code></pre>
+<p><code>mktemp -d</code> —— <strong>每次都是新目录，每次都全量 <code>rustc -O</code></strong>。</p>
+<p>测试里每个 rust 用例都要启动一次这个入口脚本，20 个用例就是 <strong>5 分钟</strong>。</p>
+<p>全量 10 分钟里，一半耗在重复编译同一份代码。</p>
+<p>对比 Go：</p>
+<pre><code># Go 有 GOCACHE，增量编译，几乎不耗时
+go build -o "$BUILD_DIR/plugin" .</code></pre>
+<p><strong>Rust 没有等价机制，<code>rustc</code> 是纯全量编译。</strong></p>
+<hr>
+<h2 id="四-修法-产物缓存-mtime-比对">🔧 四、修法：产物缓存 + mtime 比对</h2>
+<pre><code>BUILD_DIR="${FLOWERIE_RUST_BUILD_DIR:-${TMPDIR:-/tmp}/flowerie-rust-build}"
+BIN="$BUILD_DIR/plugin"
+
+# 产物存在且比三个源码都新 -&gt; 直接跑
+if [ -f "$BIN" ] &amp;&amp; [ "$BIN" -nt "$LIB" ] \
+   &amp;&amp; [ "$BIN" -nt "$JSON" ] &amp;&amp; [ "$BIN" -nt "$MAIN" ]; then
+    exec "$BIN"
+fi</code></pre>
+<p>两个细节值得说：</p>
+<p><strong>① 构建目录不能放仓库。</strong></p>
+<p>我第一版放在 <code>examples/rust-plugin/.build</code>，结果：</p>
+<pre><code>15 failed, 63 deselected in 3.05s</code></pre>
+<p>因为 <code>/storage/emulated</code> 是 <strong>noexec</strong> 挂载：</p>
+<pre><code>/dev/fuse on /storage/emulated type fuse (rw,nosuid,nodev,noexec,...)
+                                                       ^^^^^^</code></pre>
+<p>产物写进去了，但<strong>不能执行</strong>。改成 <code>$TMPDIR/flowerie-rust-build</code> 才行。</p>
+<p><strong>② 并发编译要用原子替换。</strong></p>
+<p><code>-n 4</code> 时四个 worker 可能同时发现缓存缺失，一起编译到同一个路径：</p>
+<pre><code>TMPBIN="$BIN.$$"
+rustc -o "$TMPBIN" ...
+mv -f "$TMPBIN" "$BIN"    # 原子替换，不会有人捡到半成品</code></pre>
+<h3 id="效果">效果</h3>
+<pre><code>rust 单例      15s  -&gt;  0s
+15 个 rust 用例 225s  -&gt;  1.12s</code></pre>
+<p>Java 是同一个毛病（每次 <code>javac</code>），一并修了：<code>1s -&gt; 0s</code>。</p>
+<hr>
+<h2 id="五-并行还有个坑">⚠️ 五、并行还有个坑</h2>
+<p>修完缓存，<code>-n 4</code> 全量：</p>
+<pre><code>2 failed, 2697 passed in 289s
+
+FAILED test_plugin_crash_isolated
+FAILED test_plugin_timeout_kills_process</code></pre>
+<p>单独串行跑这两个：</p>
+<pre><code>13 passed in 13.50s</code></pre>
+<p><strong>并行时 CPU 争抢会让「超时判定」失准。</strong> 这两个用例测的正好是「子进程崩溃」和「超时被杀」，属于对时序极其敏感的一类。</p>
+<p>所以推荐命令是这个：</p>
+<pre><code>pytest -n 4 --ignore=tests/e2e --ignore=tests/test_plugin_runtime.py
+pytest tests/test_plugin_runtime.py       # 13s，单独串行</code></pre>
+<p>不想拆就用 <code>-n 2</code>：</p>
+<pre><code>-n 2   6 分 53 秒   2699 passed，零失败</code></pre>
+<p>慢两分钟，但一次到位。</p>
+<p>还有一条环境限制：<strong>Android 可用内存低于 3GB 时，整机会被系统 kill</strong>（不是测试失败）。这台机器上有一次跑到 45% 就被杀了，日志停在半截，进程数为 0。</p>
+<hr>
+<h2 id="六-拆那个-312-行的函数">🧩 六、拆那个 312 行的函数</h2>
+<p><code>PluginManager._run_action</code> —— 插件 API v1 的<strong>唯一副作用出口</strong>，所有 action 都从这里走。</p>
+<p>原来 40 个 action 分支内联在 312 行里，从头 <code>if</code> 到尾。</p>
+<p>按已有边界拆成 5 个 mixin：</p>
+<div class="table-wrap"><table><thead><tr><th>模块</th><th style="text-align:right">行数</th><th>管什么</th></tr></thead><tbody><tr><td><code>action_comm.py</code></td><td style="text-align:right">83</td><td>消息下行：send / delete / get / history / context</td></tr><tr><td><code>action_group.py</code></td><td style="text-align:right">98</td><td>群管理：ban / kick / admin / 成员查询 / 审批</td></tr><tr><td><code>action_storage.py</code></td><td style="text-align:right">67</td><td>KV + 沙箱文件</td></tr><tr><td><code>action_ai_memory.py</code></td><td style="text-align:right">72</td><td>ai_chat + 记忆读写</td></tr><tr><td><code>_act_matcher_register</code></td><td style="text-align:right">—</td><td>matcher 注册（原 22 行内联）</td></tr></tbody></table></div>
+<p>结果：</p>
+<pre><code>manager.py      2462  -&gt;  2310 行
+_run_action      312  -&gt;  136 行</code></pre>
+<p>现在 <code>_run_action</code> 只剩：分派到 8 个 <code>_ext_*</code> + 调用 5 个 mixin + 少量工具动作（random / now / format_time）。</p>
+<h3 id="拆的时候守住的底线">拆的时候守住的底线</h3>
+<p><strong>行为逐字保留。</strong> 不是「重构优化」，是「搬移」：</p>
+<ul>
+<li>参数校验顺序不变</li>
+<li>错误文案一字不改（<code>"group_ban duration 0~2592000 秒"</code> 这种）</li>
+<li>发送记录窗口仍是 200 条</li>
+<li>记忆写入仍然先过 <code>validate_memory_content</code>（防注入）</li>
+</ul>
+<p>验证靠测试：插件协议 / 运行时 / 工具 / HTTP 四条线 89 passed，全量 2699 passed。</p>
+<hr>
+<h2 id="七-测试">🧪 七、测试</h2>
+<pre><code>全量 -n 4     2697 passed（2 例并行竞争，串行复跑通过）
+全量 -n 2     2699 passed / 0 failed
+插件相关       89 passed
+ruff          全过
+架构门禁       通过</code></pre>
+<hr>
+<h2 id="八-两句实话">八、两句实话</h2>
+<p><strong>第一句</strong>：你给的目标是「10 分钟变 2 分钟」。我到 4 分 49 秒就卡住了。</p>
+<p>剩下的时间去哪了——<code>test_web_search.py::test_search_all_fail_returns_error</code> 一个用例 24 秒，那是在等网络超时。这类「等」不能靠并行压缩，除非改测试本身。</p>
+<p><strong>第二句</strong>：这轮真正省时间的不是加了个插件，是<strong>跑 <code>--durations</code> 看了一眼</strong>。</p>
+<p>如果不看那一眼，我会一直在「调并行度」上打转——<code>-n 8</code> 试过了，13.75 秒，比串行还慢。方向从一开始就错了。</p>
+<p>先量，再改。这轮就是这句话的注脚。</p>
+</div>
+</article>
+<div id="post-below"></div>
+<div class="post-nav"><a href="/posts/flowerie-bot-2.19.6/">← 花璃 v2.19.6 更新公告</a><span></span></div>
+</main>
+<footer class="site-footer"><div class="wrap">© 2026 铃酱 · <a href="/atom.xml">RSS</a> · 
+<a href="https://github.com/lingcat521" target="_blank" rel="noopener">GitHub</a> · 托管于 GitHub Pages · 手写 HTML/CSS/JS，零依赖</div></footer>
+<button id="to-top" type="button" aria-label="回到顶部">↑</button>
+<script src="/assets/app.js?v=1f8ac709" defer></script>
+<script src="/assets/extras.js?v=1f8ac709" defer></script>
+
+</body>
+</html>

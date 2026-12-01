@@ -3,9 +3,16 @@
   <title>铃酱の小站</title>
   <link href="https://lingcat521.github.io/atom.xml" rel="self"/>
   <link href="https://lingcat521.github.io/"/>
-  <updated>2026-11-29T07:27:09.205Z</updated>
+  <updated>2026-12-01T19:01:00.688Z</updated>
   <id>https://lingcat521.github.io/</id>
   <author><name>铃酱</name></author>
+  <entry>
+    <title>花璃 v2.19.7 更新公告</title>
+    <link href="https://lingcat521.github.io/posts/" + encodeURIComponent(p.slug) + "/"/>
+    <id>https://lingcat521.github.io/posts/flowerie-bot-2.19.7/</id>
+    <updated>2026-12-02T12:00:00+08:00</updated>
+    <summary>测试提速一倍（真凶是 rust 每次全量编译）+ 拆分 _run_action 312→136 行</summary>
+  </entry>
   <entry>
     <title>花璃 v2.19.6 更新公告</title>
     <link href="https://lingcat521.github.io/posts/" + encodeURIComponent(p.slug) + "/"/>
